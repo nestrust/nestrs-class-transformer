@@ -27,6 +27,36 @@ impl TransformOperationExecutor {
         isMap: bool,
         level: usize,
     ) -> Value {
+        self.transformInner(source, value, targetType, isMap, level, &mut false)
+    }
+
+    // JSON serialization of NaN and infinity yields null. Typed DTO decoding
+    // must reject these conversions before Option<T> can treat them as absent.
+    pub(crate) fn transformDto(
+        &self,
+        source: Option<Value>,
+        value: Value,
+        targetType: Option<&str>,
+    ) -> serde_json::Result<Value> {
+        let mut invalid_number = false;
+        let value = self.transformInner(source, value, targetType, false, 0, &mut invalid_number);
+        if invalid_number {
+            return Err(serde::de::Error::custom(
+                "invalid or non-finite Number input",
+            ));
+        }
+        Ok(value)
+    }
+
+    fn transformInner(
+        &self,
+        source: Option<Value>,
+        value: Value,
+        targetType: Option<&str>,
+        isMap: bool,
+        level: usize,
+        invalid_number: &mut bool,
+    ) -> Value {
         match value {
             Value::Array(items) => Value::Array(
                 items
@@ -34,14 +64,26 @@ impl TransformOperationExecutor {
                     .enumerate()
                     .map(|(index, item)| {
                         let sub_source = source.as_ref().and_then(|src| src.get(index)).cloned();
-                        self.transform(sub_source, item, targetType, None, false, level + 1)
+                        self.transformInner(
+                            sub_source,
+                            item,
+                            targetType,
+                            false,
+                            level + 1,
+                            invalid_number,
+                        )
                     })
                     .collect(),
             ),
             value if !isMap && matches!(targetType, Some("String" | "Number" | "Boolean")) => {
-                transformPrimitive(value, targetType.unwrap())
+                let numeric = targetType == Some("Number") && !value.is_null();
+                let result = transformPrimitive(value, targetType.unwrap());
+                *invalid_number |= numeric && result.is_null();
+                result
             }
-            Value::Object(object) => self.transformObject(source, object, targetType, isMap, level),
+            Value::Object(object) => {
+                self.transformObject(source, object, targetType, isMap, level, invalid_number)
+            }
             primitive => primitive,
         }
     }
@@ -53,6 +95,7 @@ impl TransformOperationExecutor {
         targetType: Option<&str>,
         isMap: bool,
         level: usize,
+        invalid_number: &mut bool,
     ) -> Value {
         let keys = self.getKeys(targetType, &object, isMap);
         let mut new_value = source
@@ -94,13 +137,13 @@ impl TransformOperationExecutor {
                 } else {
                     transformed
                 };
-                self.transform(
+                self.transformInner(
                     sub_source,
                     selected,
                     type_name.as_deref(),
-                    None,
                     false,
                     level + 1,
+                    invalid_number,
                 )
             } else if is_missing && self.options.exposeDefaultValues {
                 let default = targetType
@@ -115,13 +158,13 @@ impl TransformOperationExecutor {
                 has_default = default.is_some();
                 default.unwrap_or(Value::Null)
             } else {
-                let transformed = self.transform(
+                let transformed = self.transformInner(
                     sub_source,
                     sub_value,
                     type_name.as_deref(),
-                    None,
                     false,
                     level + 1,
+                    invalid_number,
                 );
                 self.applyCustomTransformations(
                     transformed,

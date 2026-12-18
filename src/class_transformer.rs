@@ -60,13 +60,11 @@ impl ClassTransformer {
     where
         T: DeserializeOwned + Default + 'static,
     {
-        let value = self.transformValue(
+        let executor = TransformOperationExecutor::new(
             TransformationType::PLAIN_TO_CLASS,
-            None,
-            plain,
-            Some(std::any::type_name::<T>()),
-            options,
+            options.unwrap_or_else(defaultOptions),
         );
+        let value = executor.transformDto(None, plain, Some(std::any::type_name::<T>()))?;
         serde_json::from_value(value)
     }
 
@@ -82,13 +80,11 @@ impl ClassTransformer {
     {
         let source = serde_json::to_value(clsObject)?;
         let value = serde_json::to_value(plain)?;
-        let value = self.transformValue(
+        let executor = TransformOperationExecutor::new(
             TransformationType::PLAIN_TO_CLASS,
-            Some(source),
-            value,
-            Some(std::any::type_name::<T>()),
-            options,
+            options.unwrap_or_else(defaultOptions),
         );
+        let value = executor.transformDto(Some(source), value, Some(std::any::type_name::<T>()))?;
         serde_json::from_value(value)
     }
 
@@ -174,13 +170,11 @@ impl ClassTransformer {
     where
         T: DeserializeOwned + 'static,
     {
-        let value = self.transformValue(
+        let executor = TransformOperationExecutor::new(
             TransformationType::PLAIN_TO_CLASS,
-            None,
-            plain,
-            Some(std::any::type_name::<T>()),
-            options,
+            options.unwrap_or_else(defaultOptions),
         );
+        let value = executor.transformDto(None, plain, Some(std::any::type_name::<T>()))?;
         serde_json::from_value(value)
     }
 
